@@ -16,6 +16,7 @@ import java.util.UUID;
 public class PaymentTransaction {
 
     @Id
+    @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
     @Column(name = "idempotency_key", nullable = false, unique = true, length = 128)

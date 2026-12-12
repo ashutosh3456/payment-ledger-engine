@@ -15,6 +15,7 @@ import java.util.UUID;
 public class LedgerEntry {
 
     @Id
+    @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
     @Column(name = "transaction_id", nullable = false, updatable = false)
