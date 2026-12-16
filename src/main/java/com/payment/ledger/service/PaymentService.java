@@ -40,20 +40,22 @@ public class PaymentService {
     private final ObjectMapper objectMapper;
 
     public PaymentResponse processPayment(String idempotencyKey, PaymentRequest request) {
-        // 1. Front-door Redis atomic gatekeeper (runs BEFORE opening any DB connection)
-        Optional<PaymentResponse> cached = idempotencyService.acquireOrGetCached(idempotencyKey);
-        if (cached.isPresent()) {
-            return cached.get();
+        String payloadHash = idempotencyService.computePayloadHash(request);
+
+        // 1. Redis gatekeeper (OUTSIDE DB transaction)
+        Optional<PaymentResponse> cachedResponse = idempotencyService.acquireOrGetCached(idempotencyKey, payloadHash);
+        if (cachedResponse.isPresent()) {
+            return cachedResponse.get();
         }
 
         try {
-            // 2. Execute atomic DB transfer + double-entry ledger + outbox write
-            PaymentResponse response = transactionTemplate.execute(
-                    status -> executeAtomicTransfer(idempotencyKey, request)
+            // 2. Programmatic ACID DB transaction (locks, balances, ledger, outbox)
+            PaymentResponse response = transactionTemplate.execute(status ->
+                    executeAtomicTransfer(idempotencyKey, request)
             );
 
-            // 3. Cache completed receipt in Redis (overwrites IN_PROGRESS)
-            idempotencyService.saveCompletedResponse(idempotencyKey, response);
+            // 3. Cache completed receipt + payloadHash in Redis (OUTSIDE DB transaction)
+            idempotencyService.saveCompletedResponse(idempotencyKey, payloadHash, response);
             return response;
 
         } catch (DuplicateRequestException ex) {
@@ -61,7 +63,7 @@ public class PaymentService {
             throw ex;
         } catch (Exception ex) {
             // Release Redis IN_PROGRESS lock so failed requests can be safely retried
-            idempotencyService.releaseOnFailure(idempotencyKey);
+            idempotencyService.releaseLock(idempotencyKey);
             throw ex;
         }
     }

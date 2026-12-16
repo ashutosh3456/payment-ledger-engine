@@ -45,3 +45,5 @@ CREATE TABLE IF NOT EXISTS outbox_events (
 
 CREATE INDEX IF NOT EXISTS idx_outbox_status_created ON outbox_events (status, created_at);
 CREATE INDEX IF NOT EXISTS idx_ledger_tx_id ON ledger_entries (transaction_id);
+CREATE INDEX IF NOT EXISTS idx_ledger_entries_account_cursor
+    ON ledger_entries (account_id, created_at DESC, id DESC);
