@@ -18,4 +18,15 @@ public class KafkaTopicConfig {
                 .replicas(1)
                 .build();
     }
+
+    @Value("${app.kafka.payment-events-dlt-topic:payment-events.DLT}")
+    private String paymentEventsDltTopic;
+
+    @Bean
+    public NewTopic paymentEventsDltTopic() {
+        return TopicBuilder.name(paymentEventsDltTopic)
+                .partitions(3)
+                .replicas(1)
+                .build();
+    }
 }

@@ -9,6 +9,10 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import java.nio.charset.StandardCharsets;
+import org.springframework.kafka.support.SendResult;
+import org.apache.kafka.clients.producer.RecordMetadata;
 
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -46,9 +50,25 @@ public class OutboxPublisherService {
                 String messageKey = event.getAggregateId().toString();
 
                 // Block up to 5s for broker ack (acks=all) before marking event processed
-                var sendResult = kafkaTemplate
-                        .send(paymentEventsTopic, messageKey, event.getPayload())
-                        .get(5, TimeUnit.SECONDS);
+//                var sendResult = kafkaTemplate
+//                        .send(paymentEventsTopic, messageKey, event.getPayload())
+//                        .get(5, TimeUnit.SECONDS);
+
+                ProducerRecord<String, String> producerRecord = new ProducerRecord<>(
+                        paymentEventsTopic,
+                        messageKey,
+                        event.getPayload()
+                );
+                producerRecord.headers().add(
+                        "X-Event-Id",
+                        event.getId().toString().getBytes(StandardCharsets.UTF_8)
+                );
+
+                SendResult<String, String> sendResult = kafkaTemplate.send(producerRecord).get(5, TimeUnit.SECONDS);
+
+                RecordMetadata metadata = sendResult.getRecordMetadata();
+                long offset = metadata.offset();
+                int partition = metadata.partition();
 
                 event.setStatus(OutboxEvent.OutboxStatus.PUBLISHED); // Match your OutboxEvent enum constant
                 event.setPublishedAt(OffsetDateTime.now());
@@ -56,8 +76,8 @@ public class OutboxPublisherService {
                         event.getId(),
                         event.getEventType(),
                         paymentEventsTopic,
-                        sendResult.getRecordMetadata().partition(),
-                        sendResult.getRecordMetadata().offset());
+                        partition,
+                        offset);
 
             } catch (Exception ex) {
                 int nextRetry = event.getRetryCount() + 1;
