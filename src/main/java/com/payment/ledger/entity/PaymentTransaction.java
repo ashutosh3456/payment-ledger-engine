@@ -48,6 +48,6 @@ public class PaymentTransaction {
     private OffsetDateTime updatedAt;
 
     public enum TransactionStatus {
-        PENDING, COMPLETED, FAILED
+        PENDING, COMPLETED, FAILED , REFUNDED
     }
 }

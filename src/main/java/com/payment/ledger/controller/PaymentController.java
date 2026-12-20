@@ -40,4 +40,9 @@ public class PaymentController {
                 .orElseThrow(() -> new PaymentProcessingException("Account not found: " + id));
         return ResponseEntity.ok(account);
     }
+
+    @PostMapping("/payments/{id}/refund")
+    public ResponseEntity<PaymentResponse> refundPayment(@PathVariable UUID id) {
+        return ResponseEntity.ok(paymentService.refundPayment(id));
+    }
 }

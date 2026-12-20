@@ -18,6 +18,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
+import org.springframework.transaction.annotation.Transactional;
+import java.util.LinkedHashMap;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
@@ -190,5 +192,111 @@ public class PaymentService {
         } catch (JacksonException e) {
             throw new IllegalStateException("Failed to serialize outbox payload for txId=" + response.transactionId(), e);
         }
+    }
+
+    @Transactional
+    public PaymentResponse refundPayment(UUID transactionId) {
+        // 1. Lock the transaction FIRST so concurrent refunds serialize here
+        PaymentTransaction tx = paymentTransactionRepository.findByIdForUpdate(transactionId)
+                .orElseThrow(() -> new IllegalArgumentException("Payment transaction not found: " + transactionId));
+
+        // 2. Only COMPLETED payments can be refunded (blocks double-refunds)
+        if (tx.getStatus() != PaymentTransaction.TransactionStatus.COMPLETED) {
+            throw new IllegalStateException(
+                    "Payment " + transactionId + " cannot be refunded in status: " + tx.getStatus()
+            );
+        }
+
+        OffsetDateTime now = OffsetDateTime.now();
+
+        // 3. Lock BOTH accounts in consistent UUID order to prevent AB-BA deadlocks
+        UUID sourceId = tx.getSourceAccountId();
+        UUID destId = tx.getDestinationAccountId();
+
+        UUID firstId = sourceId.compareTo(destId) < 0 ? sourceId : destId;
+        UUID secondId = sourceId.compareTo(destId) < 0 ? destId : sourceId;
+
+        Account firstAccount = accountRepository.findByIdForUpdate(firstId)
+                .orElseThrow(() -> new IllegalArgumentException("Account not found: " + firstId));
+        Account secondAccount = accountRepository.findByIdForUpdate(secondId)
+                .orElseThrow(() -> new IllegalArgumentException("Account not found: " + secondId));
+
+        Account sourceAccount = sourceId.equals(firstId) ? firstAccount : secondAccount;
+        Account destAccount = destId.equals(firstId) ? firstAccount : secondAccount;
+
+        // 4. Receiver must still have enough funds to reverse the transfer
+        BigDecimal amount = tx.getAmount();
+        if (destAccount.getBalance().compareTo(amount) < 0) {
+            throw new IllegalStateException(
+                    "Insufficient balance in destination account to refund transaction: " + transactionId
+            );
+        }
+
+        // 5. Reverse balances (receiver -> sender)
+        destAccount.setBalance(destAccount.getBalance().subtract(amount));
+        sourceAccount.setBalance(sourceAccount.getBalance().add(amount));
+
+        // 6. Append 2 compensating immutable ledger entries
+        LedgerEntry destDebit = LedgerEntry.builder()
+                .transactionId(tx.getId())
+                .accountId(destId)
+                .entryType(LedgerEntry.EntryType.DEBIT)
+                .amount(amount)
+                .createdAt(now)
+                .build();
+
+        LedgerEntry sourceCredit = LedgerEntry.builder()
+                .transactionId(tx.getId())
+                .accountId(sourceId)
+                .entryType(LedgerEntry.EntryType.CREDIT)
+                .amount(amount)
+                .createdAt(now)
+                .build();
+
+        ledgerEntryRepository.saveAll(List.of(destDebit, sourceCredit));
+
+        // 7. Flip original transaction status to REFUNDED
+        tx.setStatus(PaymentTransaction.TransactionStatus.REFUNDED);
+        tx.setUpdatedAt(now);
+
+        // 8. Save PAYMENT_REFUNDED outbox event in the SAME DB transaction
+        Map<String, Object> eventPayload = new LinkedHashMap<>();
+        eventPayload.put("transactionId", tx.getId().toString());
+        eventPayload.put("idempotencyKey", tx.getIdempotencyKey());
+        eventPayload.put("sourceAccountId", sourceId.toString());
+        eventPayload.put("destinationAccountId", destId.toString());
+        eventPayload.put("amount", amount);
+        eventPayload.put("currency", tx.getCurrency());
+        eventPayload.put("status", PaymentTransaction.TransactionStatus.REFUNDED);
+        eventPayload.put("webhookUrl", tx.getWebhookUrl());
+        eventPayload.put("createdAt", OffsetDateTime.now().toString());
+
+        OutboxEvent outboxEvent = OutboxEvent.builder()
+                .aggregateType("PAYMENT")   // match existing value in PaymentService
+                .aggregateId(tx.getId())     // same Kafka key -> same partition!
+                .eventType("PAYMENT_REFUNDED")
+                .payload(objectMapper.writeValueAsString(eventPayload))
+                .status(OutboxEvent.OutboxStatus.PENDING)           // or "PENDING" if String
+                .retryCount(0)
+                .createdAt(now)
+                .build();
+
+        outboxEventRepository.save(outboxEvent);
+
+        log.info("Refunded payment txId={}, amount={} {} from {} back to {}",
+                tx.getId(), amount, tx.getCurrency(), destId, sourceId);
+
+        PaymentResponse paymentResponse = new PaymentResponse(
+                tx.getId(),
+                tx.getIdempotencyKey(),
+                tx.getSourceAccountId(),
+                tx.getDestinationAccountId(),
+                tx.getAmount(),
+                tx.getCurrency(),
+                tx.getStatus().name(),
+                tx.getCreatedAt()
+        );
+
+        return paymentResponse;
     }
 }
