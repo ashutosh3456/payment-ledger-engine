@@ -113,7 +113,7 @@ Stop the standalone `spring-boot:run` process first if you want clean outbox log
 
 ## Verified Test Results
 
-### Day 8 — Refund & Reconciliation Proof (`txId: be467ed9-73d3-44d8-84b6-2c8c61fbc486`)
+### Refund & Reconciliation Proof (`txId: be467ed9-73d3-44d8-84b6-2c8c61fbc486`)
 
 | Check | Result |
 | :--- | :--- |
@@ -122,7 +122,7 @@ Stop the standalone `spring-boot:run` process first if you want clean outbox log
 | **Global reconciliation** | `total_credits = 1150.0000`, `total_debits = 1150.0000`, `net_difference = 0.0000` |
 | **Per-account drift** | Acme: `0.0000` · Rahul: `10000.0000` *(initial seeded balance inserted without an opening treasury ledger row)* |
 
-### Day 9 — Concurrency & Deadlock Verification
+### Concurrency & Deadlock Verification
 
 | Suite | Scenario | Actual Result |
 | :--- | :--- | :--- |
